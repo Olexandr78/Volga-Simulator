@@ -13,8 +13,7 @@ app.disable('x-powered-by');
 
 app.use('/src', express.static(path.join(__dirname, 'src')));
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
-app.use('/vendor/three/build', express.static(path.join(__dirname, 'node_modules/three/build')));
-app.use('/vendor/three/addons', express.static(path.join(__dirname, 'node_modules/three/examples/jsm')));
+app.use('/vendor', express.static(path.join(__dirname, 'vendor')));
 
 app.get(['/', '/index.html'], (_req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
