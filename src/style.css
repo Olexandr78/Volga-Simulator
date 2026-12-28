@@ -11,13 +11,13 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 .top-actions{display:flex;align-items:center;gap:14px;pointer-events:auto}
 .live{font:10px 'Courier New',monospace;letter-spacing:.12em;color:#e7dfce}
 .live i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#a8bd8c;box-shadow:0 0 12px #a8bd8c;margin-right:7px}
-.glass-button{padding:10px 13px;color:#f2eee4;background:rgba(15,22,27,.58);border:1px solid rgba(239,231,212,.24);font:10px 'Courier New',monospace;letter-spacing:.1em;backdrop-filter:blur(10px);border-radius:3px}
+.glass-button{padding:10px 13px;color:#f2eee4;background:rgba(15,22,27,.86);border:1px solid rgba(239,231,212,.28);font:10px 'Courier New',monospace;letter-spacing:.1em;border-radius:3px}
 .glass-button b{margin-left:8px;color:#d6c59e}
 .vehicle-info{position:fixed;z-index:2;top:112px;left:32px;display:flex;flex-direction:column;gap:5px;pointer-events:none;text-shadow:0 2px 12px #1a252b}
 .vehicle-info span,.vehicle-info small{font:9px 'Courier New',monospace;letter-spacing:.15em;color:#e1e2dc}
 .vehicle-info strong{font:700 42px Georgia,serif;letter-spacing:.04em;color:#f1e8d2}
 .hud{position:fixed;z-index:2;left:28px;bottom:78px;display:flex;align-items:stretch;gap:8px;pointer-events:none}
-.speed-panel,.gear-panel,.rpm-panel{min-width:142px;padding:13px 16px;background:rgba(10,16,20,.72);border:1px solid rgba(235,231,216,.2);backdrop-filter:blur(14px);box-shadow:0 8px 30px #10182033}
+.speed-panel,.gear-panel,.rpm-panel{min-width:142px;padding:13px 16px;background:rgba(10,16,20,.88);border:1px solid rgba(235,231,216,.24);box-shadow:0 8px 30px #10182033}
 .label{display:block;color:#c1c4be;font:9px 'Courier New',monospace;letter-spacing:.13em}
 .speed-panel>div:nth-child(2){display:flex;align-items:baseline;gap:7px;margin-top:4px}
 .speed-panel strong{font:500 43px 'Courier New',monospace;line-height:1;color:#fff}
@@ -40,7 +40,7 @@ kbd{display:inline-block;min-width:19px;margin:0 2px;padding:3px 5px;border:1px 
 #toast{position:fixed;z-index:4;top:88px;left:50%;transform:translate(-50%,-8px);padding:9px 14px;background:#111c;color:#eee5d2;border:1px solid #eee3c333;font:10px 'Courier New',monospace;opacity:0;transition:.2s;pointer-events:none}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 .touch-controls{display:none;position:fixed;z-index:3;left:14px;right:14px;bottom:88px;justify-content:space-between;pointer-events:none}
-.touch-controls button{pointer-events:auto;width:58px;height:54px;border:1px solid #eee4c455;border-radius:8px;background:#101820bb;color:#f4ead4;font:700 13px Manrope;backdrop-filter:blur(8px);touch-action:none}
+.touch-controls button{pointer-events:auto;width:58px;height:54px;border:1px solid #eee4c455;border-radius:8px;background:#101820dd;color:#f4ead4;font:700 13px Manrope;touch-action:none}
 .touch-steer,.touch-pedals{display:flex;gap:8px;align-items:end}
 .touch-controls .gas{background:#66784eaa}.touch-controls .brake{background:#8d5149aa}
 @media(max-width:700px){.topbar{height:66px;padding:0 15px}.brand-mark{width:35px;height:35px;font-size:23px}.brand strong{font-size:11px}.brand small{font-size:8px}.live{display:none}.vehicle-info{top:82px;left:17px}.vehicle-info strong{font-size:31px}.vehicle-info span,.vehicle-info small{font-size:7px}.hud{left:12px;bottom:155px;gap:5px}.speed-panel,.gear-panel,.rpm-panel{min-width:0;padding:9px 10px}.speed-panel strong{font-size:32px}.gear-panel{min-width:58px}.gear-panel strong{font-size:29px}.rpm-panel{min-width:112px}.rpm-value strong{font-size:18px}.label{font-size:7px}.help{display:none}}
@@ -148,7 +148,7 @@ body[data-control-mode="tablet"] .game-prompt{top:150px;bottom:auto}
   display:none;position:fixed;z-index:10020;top:145px;right:18px;width:min(440px,calc(100vw - 28px));
   max-height:calc(100vh - 170px);overflow:auto;padding:16px;
   color:#f3eee2;background:rgba(10,17,22,.97);border:1px solid #d8c7a077;border-radius:8px;
-  box-shadow:0 18px 55px #000b;backdrop-filter:blur(14px)
+  box-shadow:0 18px 55px #000b
 }
 .gamepad-panel.open{display:block}
 .gamepad-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;font:12px 'Courier New',monospace;letter-spacing:.08em}
@@ -174,8 +174,10 @@ body[data-control-mode="tablet"] .game-prompt{top:150px;bottom:auto}
 .gamepad-device-row select{min-width:0;width:100%;padding:9px;color:#f4ead4;background:#202d34;border:1px solid #d8c7a077;border-radius:3px;font:10px 'Courier New',monospace}
 .gamepad-device-row button{padding:9px 10px;color:#f4ead4;background:#26343b;border:1px solid #d8c7a077;border-radius:4px;font:9px 'Courier New',monospace;cursor:pointer;touch-action:manipulation}
 .gamepad-panel .mapping-row{grid-template-columns:minmax(100px,1fr) minmax(90px,1fr) 112px}
+.gamepad-panel .mapping-button-row{grid-template-columns:minmax(100px,1fr) 82px 96px 32px}
+.gamepad-panel .mapping-clear{padding:8px 0;text-align:center;color:#e8c7b8;background:#3a2726;border-color:#c98a8277}
 .gamepad-panel .mapping-row select{font:9px 'Courier New',monospace}
-@media(max-width:700px){.gamepad-device-row{grid-template-columns:1fr;gap:6px}.gamepad-panel .mapping-row{grid-template-columns:minmax(80px,1fr) minmax(85px,1fr) 94px}}
+@media(max-width:700px){.gamepad-device-row{grid-template-columns:1fr;gap:6px}.gamepad-panel .mapping-row{grid-template-columns:minmax(80px,1fr) minmax(85px,1fr) 94px}.gamepad-panel .mapping-button-row{grid-template-columns:minmax(76px,1fr) 68px 82px 28px}}
 
 
 /* Reliable mobile touch: no text selection/callout and no browser gestures on controls. */
@@ -231,11 +233,11 @@ body[data-control-mode="tablet"] .game-prompt{top:150px;bottom:auto}
  body[data-control-mode="tablet"] .touch-utilities button{width:100%;height:34px;padding:2px;font-size:7px}
  body[data-control-mode="tablet"] .hud{bottom:calc(48vh + 12px)}
 }
-.world-map{position:fixed;z-index:5;top:158px;right:18px;width:220px;padding:8px;background:rgba(8,15,19,.88);border:1px solid #d8c7a088;border-radius:8px;box-shadow:0 8px 30px #0008;backdrop-filter:blur(10px);pointer-events:none}
+.world-map{position:fixed;z-index:5;top:204px;right:18px;width:220px;padding:8px;background:rgba(8,15,19,.92);border:1px solid #d8c7a088;border-radius:8px;box-shadow:0 8px 30px #0008;pointer-events:none}
 .world-map-title,.station-distance{font:10px 'Courier New',monospace;letter-spacing:.1em;color:#f1e6ce;text-align:center}
 .world-map canvas{width:100%;height:auto;display:block;margin:5px auto}
 .station-distance{font-size:9px;color:#e7c98e}
-@media(max-width:700px){.world-map{top:122px;right:8px;width:138px;padding:5px}.world-map-title,.station-distance{font-size:8px}}
+@media(max-width:700px){.world-map{top:164px;right:8px;width:138px;padding:5px}.world-map-title,.station-distance{font-size:8px}}
 
 
 .rumble-row{display:flex;align-items:center;gap:8px;margin:12px 0;padding:10px;background:#18221f;border:1px solid #c9b98a55;border-radius:6px;font:11px 'Courier New',monospace;letter-spacing:.08em}
@@ -248,7 +250,7 @@ body[data-control-mode="tablet"] .game-prompt{top:150px;bottom:auto}
 
 /* Vintage analogue instrument cluster inspired by the later GAZ-24 dials. */
 .hud{align-items:center;gap:12px}
-.analog-gauge{width:clamp(148px,17vw,220px);display:flex;flex-direction:column;align-items:center;padding:8px 10px 9px;background:rgba(9,14,17,.84);border:1px solid rgba(224,213,185,.38);border-radius:5px;box-shadow:0 8px 28px #0008;backdrop-filter:blur(12px)}
+.analog-gauge{width:clamp(148px,17vw,220px);display:flex;flex-direction:column;align-items:center;padding:8px 10px 9px;background:rgba(9,14,17,.9);border:1px solid rgba(224,213,185,.38);border-radius:5px;box-shadow:0 8px 28px #0008}
 .gauge-caption{align-self:stretch;text-align:center;color:#e1d5b8;font:10px 'Courier New',monospace;letter-spacing:.18em;margin:0 0 2px}
 .dial{display:block;width:100%;height:auto;overflow:visible}
 .dial-bezel{fill:#77766d;stroke:#d4c8aa;stroke-width:2}
@@ -296,14 +298,14 @@ html.phone-blocked #phoneBlock{position:fixed;inset:0;z-index:2147483647;display
 
 
 /* Survival needs and the grocery shop interface. */
-.needs-hud{position:fixed;z-index:7;left:18px;top:158px;width:190px;padding:10px 12px;background:#0b1215dc;border:1px solid #d8c7a077;border-radius:6px;color:#f1e6ce;font:10px 'Courier New',monospace;display:grid;gap:8px;backdrop-filter:blur(8px)}
+.needs-hud{position:fixed;z-index:7;left:18px;top:198px;width:190px;padding:10px 12px;background:#0b1215e8;border:1px solid #d8c7a077;border-radius:6px;color:#f1e6ce;font:10px 'Courier New',monospace;display:grid;gap:8px}
 .needs-hud>strong{font-size:11px;letter-spacing:.14em;color:#d9c89e}.needs-hud span{display:grid;grid-template-columns:1fr auto;gap:4px;align-items:center}.needs-hud span i{grid-column:1/3;height:5px;background:#343a38;border-radius:5px;overflow:hidden}.needs-hud span em{display:block;height:100%;width:10%;background:#a6b878;border-radius:5px;transition:width .2s}.needs-hud span b{color:#f4d99c}.needs-hud span:last-child{display:flex;justify-content:space-between;font-size:12px}
 .shop-panel{display:none;position:fixed;z-index:10030;left:50%;top:50%;transform:translate(-50%,-50%);width:min(430px,calc(100vw - 28px));padding:18px;background:#111b20f5;color:#f2ead8;border:1px solid #d8c7a0a0;border-radius:9px;box-shadow:0 18px 70px #000b;font-family:'Courier New',monospace}.shop-panel.open{display:block}.shop-title{display:flex;justify-content:space-between;align-items:center;color:#e7d4a4}.shop-title button{background:#29383d;color:#fff;border:1px solid #9c9279;padding:8px 12px}.shop-panel p{font:13px Arial,sans-serif;color:#c8c4b8}.shop-items{display:grid;grid-template-columns:1fr 1fr;gap:9px}.shop-items button{min-height:74px;text-align:left;padding:10px;background:#26343a;color:#f5edda;border:1px solid #9c927966;border-radius:5px;font:700 12px 'Courier New',monospace}.shop-items button b{float:right;color:#e6c47c}.shop-items button small{display:block;margin-top:8px;color:#c5c0b1;font-weight:400}.shop-hint{display:block;margin-top:14px;color:#c9b98a;font-size:10px}
 @media(max-width:700px){.needs-hud{top:270px;left:8px;width:142px;padding:7px;font-size:8px}.needs-hud>strong{font-size:9px}.shop-panel{padding:13px}.shop-items{gap:6px}}
 
 /* In-game clock for the accelerated day/night cycle. */
-.clock-hud{position:fixed;z-index:8;right:20px;top:158px;padding:9px 13px;background:#0b1215dc;border:1px solid #d8c7a077;border-radius:6px;color:#f1e6ce;font:700 13px 'Courier New',monospace;letter-spacing:.08em;backdrop-filter:blur(8px)}
-@media(max-width:700px){.clock-hud{top:270px;right:8px;padding:7px 9px;font-size:10px}}
+.clock-hud{position:fixed;z-index:8;right:18px;top:158px;padding:9px 13px;background:#0b1215e8;border:1px solid #d8c7a077;border-radius:6px;color:#f1e6ce;font:700 13px 'Courier New',monospace;letter-spacing:.08em}
+@media(max-width:700px){.clock-hud{top:122px;right:8px;padding:7px 9px;font-size:10px}}
 
 /* One-mile drag race HUD. */
 .race-hud{display:none;position:fixed;z-index:12;left:50%;top:18px;transform:translateX(-50%);min-width:250px;padding:11px 16px;background:#111b20ed;border:1px solid #d9b65d;border-radius:7px;color:#f5e9ce;text-align:center;font:700 12px 'Courier New',monospace;box-shadow:0 8px 28px #0008}

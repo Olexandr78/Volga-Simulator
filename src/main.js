@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -47,27 +48,66 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9eabb0);
 scene.fog = new THREE.Fog(0x9eabb0, 65, 230);
 
+const isSoftwareGl = (() => {
+  try {
+    const probeCanvas = document.createElement('canvas');
+    const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+})();
+
 const camera = new THREE.PerspectiveCamera(57, innerWidth / innerHeight, 0.1, 500);
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.8));
+const renderer = new THREE.WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' });
+renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !isSoftwareGl;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
+const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy?.() || 1, 8);
 app.prepend(renderer.domElement);
+
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  if (typeof notify === 'function') notify('WEBGL КОНТЕКСТ ПОТЕРЯН · ВОССТАНОВЛЕНИЕ…');
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  if (typeof notify === 'function') notify('WEBGL ВОССТАНОВЛЕН');
+});
+
+// Procedural studio reflections so chrome, glass, and metallic ivory paint read realistically.
+try {
+  const pmremGenerator = new THREE.PMREMGenerator(renderer);
+  const roomEnv = new RoomEnvironment();
+  scene.environment = pmremGenerator.fromScene(roomEnv, 0.04).texture;
+  scene.environmentIntensity = 0.85;
+  roomEnv.dispose();
+  pmremGenerator.dispose();
+} catch (error) {
+  console.warn('Не удалось создать карту отражений WebGL:', error);
+}
 
 const hemiLight=new THREE.HemisphereLight(0xe8f1f2, 0x55584c, 1.75);
 scene.add(hemiLight);
 const sun = new THREE.DirectionalLight(0xffedcf, 3.1);
 sun.position.set(-34, 55, 22);
-sun.castShadow = true;
+sun.castShadow = !isSoftwareGl;
 sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.left = -65; sun.shadow.camera.right = 65;
-sun.shadow.camera.top = 65; sun.shadow.camera.bottom = -65;
-sun.shadow.bias = -0.00018;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 220;
+sun.shadow.camera.left = -55; sun.shadow.camera.right = 55;
+sun.shadow.camera.top = 55; sun.shadow.camera.bottom = -55;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
 scene.add(sun);
+scene.add(sun.target);
 
 const mat = (color, metalness = 0, roughness = 0.55, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
@@ -114,10 +154,10 @@ function quad(parent, points, material) {
 // Горький / советский городской район по визуальному референсу из загруженного проекта.
 const ground = mesh(new THREE.PlaneGeometry(800,800),mat(0x405238,0,0.98),scene,[0,-.13,0],[-Math.PI/2,0,0],false);
 const asphalt = mat(0x292c30,0,0.94), sidewalk = mat(0x96999a,0,0.9), curb = mat(0x656a6b,0,0.9);
-const laneWhite = mat(0xd9dcda,0,0.85), grass = mat(0x405a35,0,0.98);
+const laneWhite = mat(0xd9dcda,0,0.85,{polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}), grass = mat(0x405a35,0,0.98);
 const windowDark = mat(0x344b5c,.12,.25), windowLit = mat(0xb99a63,.08,.3,{emissive:0x32230e});
 const concrete = mat(0x92999d,0,0.9), brick = mat(0x914c3e,0,0.9);
-const roadMain = mesh(new THREE.PlaneGeometry(16,640),asphalt,scene,[0,-.07,0],[-Math.PI/2,0,0],false);
+const roadMain = mesh(new THREE.PlaneGeometry(16,640),asphalt,scene,[0,-.058,0],[-Math.PI/2,0,0],false);
 for(const z of [-160,0,160]) mesh(new THREE.PlaneGeometry(540,14),asphalt,scene,[0,-.065,z],[-Math.PI/2,0,0],false);
 for(const x of [-9.8,9.8]) mesh(new THREE.BoxGeometry(3.6,.22,640),sidewalk,scene,[x,.11,0],[0,0,0],false);
 for(const z of [-160,0,160]){
@@ -145,7 +185,46 @@ for(let y=18;y<512;y+=96)for(let x=18;x<512;x+=96){
 }
 const panelTexture=new THREE.CanvasTexture(panelCanvas);
 panelTexture.colorSpace=THREE.SRGBColorSpace;
+panelTexture.anisotropy=maxAnisotropy;
 const enterableBuildings=[];
+const colliders=[];
+const reservedZones=[
+  // Reserve main boulevard, player home, grocery store, and gas station before generating grid blocks.
+  {minX:-16,maxX:16,minZ:-330,maxZ:330},
+  {minX:49,maxX:67,minZ:9,maxZ:27},   // playerHome (58, 18)
+  {minX:-68,maxX:-48,minZ:9,maxZ:27}, // grocery (-58, 18)
+  {minX:-65,maxX:-23,minZ:-5,maxZ:45} // gas station (-44, 20)
+];
+function addCollider(minX,maxX,minZ,maxZ){colliders.push({minX,maxX,minZ,maxZ});}
+function reserveZone(x,z,w,d,pad=4){reservedZones.push({minX:x-w/2-pad,maxX:x+w/2+pad,minZ:z-d/2-pad,maxZ:z+d/2+pad});}
+function overlapsReserved(x,z,w,d){
+  const minX=x-w/2,maxX=x+w/2,minZ=z-d/2,maxZ=z+d/2;
+  return reservedZones.some(r=>minX<r.maxX&&maxX>r.minX&&minZ<r.maxZ&&maxZ>r.minZ);
+}
+function resolveCircleCollisions(pos,radius,onHit){
+  for(const c of colliders){
+    const closestX=THREE.MathUtils.clamp(pos.x,c.minX,c.maxX);
+    const closestZ=THREE.MathUtils.clamp(pos.z,c.minZ,c.maxZ);
+    const dx=pos.x-closestX,dz=pos.z-closestZ;
+    const distSq=dx*dx+dz*dz;
+    if(distSq>=radius*radius)continue;
+    let nx=0,nz=0,push=0;
+    if(distSq>1e-6){
+      const dist=Math.sqrt(distSq);
+      nx=dx/dist;nz=dz/dist;push=radius-dist;
+    }else{
+      const dl=Math.abs(pos.x-c.minX),dr=Math.abs(c.maxX-pos.x);
+      const dt=Math.abs(pos.z-c.minZ),db=Math.abs(c.maxZ-pos.z);
+      const m=Math.min(dl,dr,dt,db);
+      if(m===dl){nx=-1;push=dl+radius;}
+      else if(m===dr){nx=1;push=dr+radius;}
+      else if(m===dt){nz=-1;push=dt+radius;}
+      else{nz=1;push=db+radius;}
+    }
+    pos.x+=nx*push;pos.z+=nz*push;
+    if(onHit)onHit(nx,nz);
+  }
+}
 function createRoomInterior(w,d){
   const room=new THREE.Group();
   const iw=Math.max(7,w-1.8), id=Math.max(7,d-1.8);
@@ -185,19 +264,22 @@ function cityBuilding(x,z,w,h,d,material,style=0){
   const side=mesh(new THREE.PlaneGeometry(d-.8,h-.8),facadeMat,g,[w/2+.045,h/2,0],[0,Math.PI/2,0]);
   if(style===1){
     for(const dz of [-d/3,0,d/3]){
-      box(g,[2.4,.15,1.8],[w/2-2.5,2.8,dz],concrete,.03,2);
-      box(g,[.12,2.4,1.5],[w/2-.9,1.2,dz],mat(0x49372c),.02,1);
+      box(g,[2.0,.15,1.8],[w/2+.85,2.8,dz],concrete,.03,2);
+      box(g,[.12,2.4,1.5],[w/2+.06,1.2,dz],mat(0x49372c),.02,1);
     }
   }
+  addCollider(x-w/2,x+w/2,z-d/2,z+d/2);
+  reserveZone(x,z,w,d,4);
   registerEnterable(g,x,z,w,d,style===1?'ЖИЛОЙ ПОДЪЕЗД':'ОБЩЕСТВЕННОЕ ЗДАНИЕ');
   return g;
 }
 // Пятиэтажные хрущёвки и девятиэтажные панельные дома.
 for(const p of [{x:-32,z:-80},{x:-32,z:-220},{x:32,z:-80},{x:32,z:-220},{x:34,z:80},{x:34,z:220}]){
   cityBuilding(p.x,p.z,34,16,14,concrete,1);
-  for(const dz of [-9,0,9]){
-    box(scene,[2.4,.15,1.8],[p.x+(p.x<0?7.6:-7.6),2.8,p.z+dz],concrete,.03,2);
-    box(scene,[.12,2.4,1.6],[p.x+(p.x<0?7.0:-7.0),1.2,p.z+dz],mat(0x49372c),.02,1);
+  for(const dz of [-4,0,4]){
+    const side=p.x<0?1:-1;
+    box(scene,[2.0,.15,1.8],[p.x+side*17.85,2.8,p.z+dz],concrete,.03,2);
+    box(scene,[.12,2.4,1.6],[p.x+side*17.06,1.2,p.z+dz],mat(0x49372c),.02,1);
   }
 }
 for(const p of [{x:-68,z:-80},{x:-68,z:-220},{x:70,z:-80},{x:70,z:-220},{x:70,z:80},{x:-70,z:220}])
@@ -212,12 +294,15 @@ const stationX=-44, stationZ=20;
 box(scene,[36,.12,44],[stationX,.06,stationZ],concrete,.03,2);
 box(scene,[28,.65,22],[stationX,5.2,stationZ],mat(0x273a49,.35,.4),.08,3);
 box(scene,[17,1.7,.12],[stationX,5.2,stationZ+11.1],mat(0xa51c1c),.03,2);
-for(const x of [-53,-35]) for(const z of [14,26])
+for(const x of [-53,-35]) for(const z of [14,26]){
   mesh(new THREE.CylinderGeometry(.35,.35,5.2,12),mat(0x33414a,.5,.4),scene,[x,2.6,z]);
+  addCollider(x-.38,x+.38,z-.38,z+.38);
+}
 for(const z of [16.5,23.5]){
   box(scene,[.85,1.7,1.0],[stationX,1.0,z],mat(0xb52626),.08,3);
   box(scene,[.58,.55,.07],[stationX,.99,z-.53],mat(0xd9d6c7),.02,2);
   tube(scene,[[stationX+.4,1.6,z],[stationX+.9,1.8,z+.4],[stationX+1.1,.35,z+.7]],.035,black);
+  addCollider(stationX-.45,stationX+.45,z-.55,z+.55);
 }
 cityBuilding(stationX-14,stationZ,8,3.6,6,mat(0x283c4b),0);
 const fuelSign=new THREE.Group();scene.add(fuelSign);fuelSign.position.set(stationX-12,0,stationZ-8);
@@ -330,8 +415,9 @@ for(let a=0;a<3;a++){
 box(body,[1.63,.27,.16],[0,1.53,-.91],interior,.045);
 box(body,[.72,.09,.04],[-.43,1.61,-.82],darkChrome,.02);
 for(let i=0;i<5;i++) sphere(body,[-.68+i*.17,1.62,-.79],[.045,.045,.025],chrome);
-const gearStick=mesh(new THREE.CylinderGeometry(.018,.025,.34,10),chrome,body,[.18,1.27,-.05],[.18,0,0]);
-sphere(body,[.18,1.45,-.08],[.055,.055,.055],black);
+const gearStickPivot=new THREE.Group(); gearStickPivot.position.set(.18,1.12,-.05); body.add(gearStickPivot);
+const gearStick=mesh(new THREE.CylinderGeometry(.018,.025,.34,10),chrome,gearStickPivot,[0,.15,0],[.18,0,0]);
+sphere(gearStickPivot,[0,.33,-.03],[.055,.055,.055],black);
 
 // Exterior door skins, panel seams, handles, mirrors, window trim.
 for(const s of [-1,1]){
@@ -385,6 +471,7 @@ for(let x=-90;x<105;x+=30){
     const floors=2+(buildingIndex*7%5);
     const h=floors*3.05;
     const bx=x+15, bz=z+15;
+    if(overlapsReserved(bx,bz,w+2,d+2)){buildingIndex++;continue;}
     const b=new THREE.Group(); b.position.set(bx,0,bz); city.add(b);
     const facade=facadeMats[buildingIndex%facadeMats.length];
     box(b,[w,h,d],[0,h/2,0],facade,.12,3);
@@ -410,6 +497,7 @@ for(let x=-90;x<105;x+=30){
         box(b,[.055,1.25,1.05],[side*(w/2+.035),y,0],windowMat,.025,2);
       }
     }
+    addCollider(bx-w/2,bx+w/2,bz-d/2,bz+d/2);
     registerEnterable(b,bx,bz,w,d,'ДОМ №'+(buildingIndex+1));
     buildingIndex++;
   }
@@ -454,7 +542,7 @@ for(let z=-4.1;z<=4.1;z+=.72)box(flat,[10.2,.018,.025],[0,.195,z],woodDark,0,1);
 const wallpaperCanvas=document.createElement('canvas');wallpaperCanvas.width=256;wallpaperCanvas.height=256;
 const wp=wallpaperCanvas.getContext('2d');wp.fillStyle='#d5c9a6';wp.fillRect(0,0,256,256);
 for(let y=12;y<256;y+=32)for(let x=12;x<256;x+=32){wp.fillStyle='#9b6d59';wp.beginPath();wp.arc(x,y,5,0,Math.PI*2);wp.fill();wp.fillStyle='#71805a';wp.fillRect(x-1,y-12,2,8);wp.fillRect(x+5,y-2,7,2);}
-const wallpaper=new THREE.CanvasTexture(wallpaperCanvas);wallpaper.colorSpace=THREE.SRGBColorSpace;
+const wallpaper=new THREE.CanvasTexture(wallpaperCanvas);wallpaper.colorSpace=THREE.SRGBColorSpace;wallpaper.anisotropy=maxAnisotropy;
 const wallpaperMat=new THREE.MeshStandardMaterial({map:wallpaper,roughness:1,side:THREE.DoubleSide});
 mesh(new THREE.PlaneGeometry(10.7,2.45),wallpaperMat,flat,[0,1.55,-4.48]);
 mesh(new THREE.PlaneGeometry(8.7,2.45),wallpaperMat,flat,[5.48,1.55,0],[0,-Math.PI/2,0]);
@@ -565,6 +653,7 @@ shadow.scale.set(1,1.65,1);
 const keys=new Set(),physicalKeys=new Set();
 let cameraMode=0, speed=0, heading=0, steering=0, rpm=0, gear=0;
 let engineOn=false, ignitionOn=false, chokeOn=false, startRevTimer=0, handbrake=false, steerAngle=0;
+let keyboardThrottle=false;
 let clutchEngagement=1, clutchStallTimer=0;
 let verticalBounce=0, roll=0, pitch=0;
 let isOnFoot=false, starterHold=0, stallCountdown=85+Math.random()*55;
@@ -671,7 +760,7 @@ function updateVictoryCutscene(dt){
  camera.lookAt(car.position.x,1.05,car.position.z);
  const title=$('victoryTitle'),subtitle=$('victorySubtitle');
  if(t>2.0&&t<4.15){
-  if(title&&title.textContent!=='САМOКАТ В ПЫЛИ'){title.textContent='САМОКАТ В ПЫЛИ';subtitle.textContent='ТВОЯ ВОЛГА — КОРОЛЬ ЭТОЙ ТРАССЫ';}
+  if(title&&title.textContent!=='САМОКАТ В ПЫЛИ'){title.textContent='САМОКАТ В ПЫЛИ';subtitle.textContent='ТВОЯ ВОЛГА — КОРОЛЬ ЭТОЙ ТРАССЫ';}
  }else if(t>=4.15){
   if(title&&title.textContent!=='МИЛЛИОН ТВОЙ!'){title.textContent='МИЛЛИОН ТВОЙ!';subtitle.textContent='G2 MAX БОЛЬШЕ НЕ ВЫЗЫВАЕТСЯ';}
  }
@@ -715,8 +804,8 @@ function updateNeeds(dt){
 function buyFood(kind){
  if(!activeBuilding||activeBuilding.kind!=='shop'){notify('ЗАЙДИ В ПРОДУКТОВЫЙ МАГАЗИН');return;}
  const items={bread:[35,18],sandwich:[65,32],stew:[95,48],water:[20,5]};const item=items[kind];if(!item)return;
- if(money<item[0]){notify('НЕ ВИСТАЧАЄ ГРОШЕЙ');return;}
- money-=item[0];hunger=Math.max(0,hunger-item[1]);notify('ПОКУПКУ ЗДІЙСНЕНО · СИТІСТЬ '+Math.round(100-hunger)+'%');updateNeeds(0);
+ if(money<item[0]){notify('НЕ ХВАТАЕТ ДЕНЕГ');return;}
+ money-=item[0];hunger=Math.max(0,hunger-item[1]);notify('ПОКУПКА СОВЕРШЕНА · СЫТОСТЬ '+Math.round(100-hunger)+'%');updateNeeds(0);
 }
 function openShop(){shopOpen=true;$('shopPanel')?.classList.add('open');}
 function closeShop(){shopOpen=false;$('shopPanel')?.classList.remove('open');}
@@ -727,17 +816,23 @@ let gameTime=0, promptText='';
 let dayMinutes=8*60+30;
 const daySky=new THREE.Color(0x9eabb0),nightSky=new THREE.Color(0x081321),dawnSky=new THREE.Color(0x9a716c);
 const dayFog=new THREE.Color(0x9eabb0),nightFog=new THREE.Color(0x101b2b);
+const _skyColor=new THREE.Color(),_fogColor=new THREE.Color();
 function updateDayNight(dt){
  dayMinutes=(dayMinutes+dt*1.2)%1440;
  const hour=dayMinutes/60,angle=(dayMinutes/1440)*Math.PI*2-Math.PI/2;
  const sunHeight=Math.sin(angle),daylight=THREE.MathUtils.clamp((sunHeight+.10)/.48,0,1);
  const twilight=THREE.MathUtils.clamp(1-Math.abs(sunHeight)*5,0,1)*(1-daylight);
- sun.position.set(Math.cos(angle)*80,Math.max(-12,sunHeight*90),22);
+ const focus=isOnFoot?player.position:car.position;
+ sun.target.position.set(focus.x,0,focus.z);
+ sun.position.set(focus.x+Math.cos(angle)*80,Math.max(10,sunHeight*90),focus.z+22);
  sun.intensity=.08+daylight*3.05;
  sun.color.setRGB(1,.72+daylight*.21,.55+daylight*.36);
  hemiLight.intensity=.28+daylight*1.45;
- const sky=nightSky.clone().lerp(dawnSky,twilight*.62).lerp(daySky,daylight);
- scene.background.copy(sky);scene.fog.color.copy(nightFog).lerp(dayFog,daylight).lerp(dawnSky,twilight*.22);
+ if(scene.environment)scene.environmentIntensity=.22+daylight*.68;
+ _skyColor.copy(nightSky).lerp(dawnSky,twilight*.62).lerp(daySky,daylight);
+ scene.background.copy(_skyColor);
+ _fogColor.copy(nightFog).lerp(dayFog,daylight).lerp(dawnSky,twilight*.22);
+ scene.fog.color.copy(_fogColor);
  renderer.toneMappingExposure=.78+daylight*.34;
  lampGlow.emissiveIntensity=.12+(1-daylight)*2.2;
  windowLit.emissiveIntensity=.08+(1-daylight)*1.25;
@@ -814,10 +909,18 @@ function refuelAtStation(){
 }
 function pourCanIntoTank(){
   if(Math.hypot(player.position.x-car.position.x,player.position.z-car.position.z)>3.4){notify('ПОДОЙДИ К БАГАЖНИКУ');return;}
-  if(fullCanLiters<=0){notify('ПОЛНАЯ КАНИСТРА ПУСТА');return;}
-  const amount=Math.min(fullCanLiters,55-fuelLiters);
-  fuelLiters+=amount;fullCanLiters-=amount;
-  notify('В БАК ЗАЛИТО '+amount.toFixed(1)+' Л');
+  if(fuelLiters>=55){notify('БАК УЖЕ ПОЛОН');return;}
+  const totalCan=fullCanLiters+emptyCanLiters;
+  if(totalCan<=0){notify('ОБЕ КАНИСТРЫ ПУСТЫ');return;}
+  let need=55-fuelLiters,poured=0;
+  const fromMain=Math.min(fullCanLiters,need);
+  fullCanLiters-=fromMain;need-=fromMain;poured+=fromMain;
+  if(need>0&&emptyCanLiters>0){
+    const fromReserve=Math.min(emptyCanLiters,need);
+    emptyCanLiters-=fromReserve;poured+=fromReserve;
+  }
+  fuelLiters+=poured;
+  notify('В БАК ЗАЛИТО '+poured.toFixed(1)+' Л · ОСТАТОК '+fullCanLiters.toFixed(1)+'+'+emptyCanLiters.toFixed(1)+' Л');
 }
 let ePressedInCar=false;
 function shiftGear(next){
@@ -944,11 +1047,31 @@ try{savedControlMode=localStorage.getItem(controlModeStorageKey);}catch{}
 setControlMode(savedControlMode||(matchMedia('(pointer: coarse)').matches?'tablet':'pc'),false);
 controlModeButton?.addEventListener('click',()=>setControlMode(document.body.dataset.controlMode==='tablet'?'pc':'tablet'));
 $('cameraButton')?.addEventListener('click',setCameraMode);
-addEventListener('blur',()=>{keys.clear();document.querySelectorAll('.touch-controls button.pressed').forEach(b=>b.classList.remove('pressed'));});
+addEventListener('blur',()=>{
+  keys.clear();physicalKeys.clear();gamepadVirtualKeys.clear();
+  gamepadSteeringKey=null;gamepadChokeHeld=false;gamepadStarterHeld=false;keyboardThrottle=false;ePressedInCar=false;
+  activeTouchPointers.clear();
+  document.querySelectorAll('.touch-controls button.pressed').forEach(b=>b.classList.remove('pressed'));
+});
 
 // Gamepad API: standard mapping defaults plus fully remappable buttons and steering axis.
-const gamepadDefaults={gas:7,brake:6,clutch:2,handbrake:1,gear1:12,gear2:13,gear3:14,gear4:15,neutral:5,reverse:4,exit:3,camera:9,engineOff:8,ignition:0,choke:10,hood:11,trunk:16};
-const gamepadLabels={gas:'Газ',brake:'Тормоз',clutch:'Сцепление',handbrake:'Ручник',gear1:'1-я передача',gear2:'2-я передача',gear3:'3-я передача',gear4:'4-я передача',neutral:'Нейтраль',reverse:'Задняя',exit:'Сесть / выйти / стартер',camera:'Смена камеры',engineOff:'Заглушить двигатель',ignition:'Зажигание',choke:'Подсос',hood:'Капот',trunk:'Багажник'};
+const gamepadDefaults={
+  gas:7,brake:6,clutch:2,handbrake:1,
+  shiftUp:-1,shiftDown:-1,
+  gear1:12,gear2:13,gear3:14,gear4:15,neutral:5,reverse:4,
+  steerLeft:-1,steerRight:-1,
+  exit:3,starter:-1,camera:9,engineOff:8,ignition:0,choke:10,
+  hood:11,trunk:16,refuel:-1,pourCan:-1,dragRace:-1,shop:-1,sleep:-1,run:-1,resetCar:-1
+};
+const gamepadLabels={
+  gas:'Газ',brake:'Тормоз',clutch:'Сцепление',handbrake:'Ручник',
+  shiftUp:'Передача выше (лепесток)',shiftDown:'Передача ниже (лепесток)',
+  gear1:'1-я передача',gear2:'2-я передача',gear3:'3-я передача',gear4:'4-я передача',neutral:'Нейтраль',reverse:'Задняя',
+  steerLeft:'Руль влево (кнопка)',steerRight:'Руль вправо (кнопка)',
+  exit:'Сесть / выйти / стартер',starter:'Стартер (отдельно)',camera:'Смена камеры',engineOff:'Заглушить двигатель',ignition:'Зажигание',choke:'Подсос',
+  hood:'Капот',trunk:'Багажник',refuel:'АЗС: заправка (R)',pourCan:'Канистра → бак (F)',
+  dragRace:'Драг 1 миля (T)',shop:'Магазин (B)',sleep:'Сон дома (P)',run:'Бег пешком (Shift)',resetCar:'Сброс машины'
+};
 let gamepadMap={...gamepadDefaults},steerAxis=0,gasAxis=-1,brakeAxis=-1,clutchAxis=-1,gamepadDeadzone=.12,captureGamepadAction=null;
 let selectedGamepadIndex=-1,selectedPedalGamepadIndex=-1;
 try{
@@ -991,12 +1114,15 @@ function renderGamepadMappings(axisCount=8){
   if(!gamepadMappings)return;
   gamepadMappings.innerHTML='';
   for(const [action,label] of Object.entries(gamepadLabels)){
-    const row=document.createElement('div');row.className='mapping-row';
+    const row=document.createElement('div');row.className='mapping-row mapping-button-row';
     const name=document.createElement('span');name.textContent=label;
-    const value=document.createElement('kbd');value.textContent='Кнопка '+gamepadMap[action];
-    const assign=document.createElement('button');assign.type='button';assign.textContent=captureGamepadAction===action?'НАЖМИ КНОПКУ…':'НАЗНАЧИТЬ';
-    assign.addEventListener('click',()=>{captureGamepadAction=action;renderGamepadMappings(axisCount);});
-    row.append(name,value,assign);gamepadMappings.append(row);
+    const assigned=gamepadMap[action];
+    const value=document.createElement('kbd');value.textContent=Number.isInteger(assigned)&&assigned>=0?'Кнопка '+assigned:'—';
+    const assign=document.createElement('button');assign.type='button';assign.textContent=captureGamepadAction===action?'НАЖМИ…':'НАЗНАЧИТЬ';
+    assign.addEventListener('click',()=>{captureGamepadAction=captureGamepadAction===action?null:action;renderGamepadMappings(axisCount);});
+    const clear=document.createElement('button');clear.type='button';clear.className='mapping-clear';clear.title='Очистить назначение';clear.textContent='✕';
+    clear.addEventListener('click',()=>{gamepadMap[action]=-1;if(captureGamepadAction===action)captureGamepadAction=null;saveGamepadMap();renderGamepadMappings(axisCount);});
+    row.append(name,value,assign,clear);gamepadMappings.append(row);
   }
   const axisOptions=()=>'<option value="-1">Не используется</option>'+Array.from({length:Math.max(8,axisCount)},(_,i)=>'<option value="'+i+'">Ось '+i+'</option><option value="'+(-i-2)+'">Ось '+i+' · инверсия</option>').join('');
   for(const [key,label] of [['steerAxis','Руль'],['gasAxis','Педаль газа'],['brakeAxis','Педаль тормоза'],['clutchAxis','Педаль сцепления']]){
@@ -1115,7 +1241,7 @@ function updateEngineRumble(dt){
  rumbleLastAt=gameTime;
  rumblePhase+=dt*2*Math.PI*(engineOn?Math.max(12,rpm/60):24);
  let strong=0,weak=0;
- if(!engineOn&&keys.has('KeyE')&&ignitionOn){
+ if(!engineOn&&(keys.has('KeyE')||gamepadStarterHeld)&&ignitionOn){
   // Starter: pulsing, uneven crank vibration while the starter key is held.
   const pulse=.5+.5*Math.sin(gameTime*2*Math.PI*17);
   strong=.24+pulse*.46;weak=.36+pulse*.58;
@@ -1130,7 +1256,7 @@ function updateEngineRumble(dt){
  if(strong>.015||weak>.015)sendRumble(pad,strong,weak,250);
  else{try{getRumbleActuator(pad)?.reset?.();}catch{}}
 }
-let gamepadGasValue=0,gamepadBrakeValue=0,gamepadClutchValue=0,gamepadChokeHeld=false;
+let gamepadGasValue=0,gamepadBrakeValue=0,gamepadClutchValue=0,gamepadChokeHeld=false,gamepadStarterHeld=false;
 function buttonValue(gp,index){const b=gp.buttons[index];return b?THREE.MathUtils.clamp(Number(b.value)||0,0,1):0;}
 function buttonPressed(gp,index){const b=gp.buttons[index];return !!b&&(b.pressed||b.value>.55);}
 function decodeAxis(setting){return setting>=0?{index:setting,invert:false}:setting<=-2?{index:-setting-2,invert:true}:{index:-1,invert:false};}
@@ -1148,7 +1274,7 @@ function pollGamepad(dt){
   const gp=connected.find(p=>p.index===selectedGamepadIndex);
   if(!gp){
     if(gamepadStatus)gamepadStatus.textContent=connected.length?'Выбери контроллер в списке — клавиатура и мышь не выбираются автоматически':'Контроллер не подключён';
-    previousGamepadButtons=[];gamepadGasValue=gamepadBrakeValue=gamepadClutchValue=0;gamepadChokeHeld=false;
+    previousGamepadButtons=[];gamepadGasValue=gamepadBrakeValue=gamepadClutchValue=0;gamepadChokeHeld=false;gamepadStarterHeld=false;
     for(const code of gamepadVirtualKeys)if(!physicalKeys.has(code))keys.delete(code);gamepadVirtualKeys.clear();
     if(gamepadSteeringKey){if(!physicalKeys.has(gamepadSteeringKey))keys.delete(gamepadSteeringKey);gamepadSteeringKey=null;}
     return;
@@ -1157,7 +1283,7 @@ function pollGamepad(dt){
   if(captureGamepadAction){
     const pressed=gp.buttons.findIndex((b,i)=>buttonPressed(gp,i)&&!previousGamepadButtons[i]);
     if(pressed>=0){gamepadMap[captureGamepadAction]=pressed;captureGamepadAction=null;saveGamepadMap();renderGamepadMappings(gp.axes.length);}
-    gamepadGasValue=gamepadBrakeValue=gamepadClutchValue=0;
+    gamepadGasValue=gamepadBrakeValue=gamepadClutchValue=0;gamepadStarterHeld=false;
     previousGamepadButtons=gp.buttons.map((b,i)=>buttonPressed(gp,i));return;
   }
   const pedalGp=selectedPedalGamepadIndex>=0?connected.find(p=>p.index===selectedPedalGamepadIndex):gp;
@@ -1170,21 +1296,44 @@ function pollGamepad(dt){
   if(buttonPressed(gp,gamepadMap.brake))nextVirtual.add('KeyS');
   if(buttonPressed(gp,gamepadMap.clutch))nextVirtual.add('KeyC');
   if(buttonPressed(gp,gamepadMap.handbrake))nextVirtual.add('Space');
+  if(buttonPressed(gp,gamepadMap.steerLeft))nextVirtual.add('KeyA');
+  if(buttonPressed(gp,gamepadMap.steerRight))nextVirtual.add('KeyD');
+  if(isOnFoot&&buttonPressed(gp,gamepadMap.run))nextVirtual.add('ShiftLeft');
   for(const code of gamepadVirtualKeys)if(!nextVirtual.has(code)&&!physicalKeys.has(code))keys.delete(code);
   for(const code of nextVirtual)keys.add(code);
   gamepadVirtualKeys=nextVirtual;
-  const justPressed=action=>buttonPressed(gp,gamepadMap[action])&&!previousGamepadButtons[gamepadMap[action]];
+  const justPressed=action=>{const idx=gamepadMap[action];return Number.isInteger(idx)&&idx>=0&&buttonPressed(gp,idx)&&!previousGamepadButtons[idx];};
+  gamepadStarterHeld=Number.isInteger(gamepadMap.starter)&&gamepadMap.starter>=0&&buttonPressed(gp,gamepadMap.starter);
   if(!isOnFoot){
     for(let n=1;n<=4;n++)if(justPressed('gear'+n))shiftGear(n);
+    if(justPressed('shiftUp'))shiftGear(Math.min(4,gear+1));
+    if(justPressed('shiftDown'))shiftGear(Math.max(0,gear-1));
     if(justPressed('neutral'))shiftGear(0);
     if(justPressed('reverse'))shiftGear(-1);
     if(justPressed('ignition')){ignitionOn=!ignitionOn;if(!ignitionOn)engineOn=false;notify(ignitionOn?'ЗАЖИГАНИЕ ВКЛЮЧЕНО':'ЗАЖИГАНИЕ ВЫКЛЮЧЕНО');}
-    gamepadChokeHeld=buttonPressed(gp,gamepadMap.choke);
+    if(justPressed('refuel'))refuelAtStation();
+    gamepadChokeHeld=Number.isInteger(gamepadMap.choke)&&gamepadMap.choke>=0&&buttonPressed(gp,gamepadMap.choke);
+  }else{
+    gamepadChokeHeld=false;
+    if(justPressed('pourCan'))pourCanIntoTank();
+    if(justPressed('shop')&&activeBuilding?.kind==='shop')openShop();
+    if(justPressed('sleep')&&activeBuilding?.kind==='home'){
+      const atBed=Math.hypot(player.position.x-activeBuilding.x,player.position.z-(activeBuilding.z-1.6))<2.25;
+      if(atBed){fatigue=0;hunger=Math.min(100,hunger+12);dayMinutes=7*60;notify('ТЫ ПРОСПАЛ ДО 07:00 · УСТАЛОСТЬ СБРОШЕНА');updateNeeds(0);}
+      else notify('ПОДОЙДИ К КРОВАТИ, ЧТОБЫ ЛЕЧЬ СПАТЬ');
+    }
   }
+  if(justPressed('dragRace')&&!raceActive){
+    const nearRival=Math.hypot((isOnFoot?player.position.x:car.position.x)-rivalScooter.position.x,(isOnFoot?player.position.z:car.position.z)-rivalScooter.position.z)<14;
+    if(nearRival)startOneMileDrag();
+    else notify('ПОДЪЕДЬ К САМОКАТЧИКУ G2 MAX И НАЖМИ T');
+  }
+  if(justPressed('resetCar'))resetCar();
   if(justPressed('hood')&&Math.abs(speed)<.1){hoodOpen=!hoodOpen;notify(hoodOpen?'КАПОТ ОТКРЫТ':'КАПОТ ЗАКРЫТ');}
   if(justPressed('trunk')&&Math.abs(speed)<.1){trunkOpen=!trunkOpen;notify(trunkOpen?'БАГАЖНИК ОТКРЫТ':'БАГАЖНИК ЗАКРЫТ');}
+  const exitIdx=gamepadMap.exit;
   if(justPressed('exit'))window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyE',bubbles:true}));
-  if(previousGamepadButtons[gamepadMap.exit]&&!buttonPressed(gp,gamepadMap.exit))window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyE',bubbles:true}));
+  if(Number.isInteger(exitIdx)&&exitIdx>=0&&previousGamepadButtons[exitIdx]&&!buttonPressed(gp,exitIdx))window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyE',bubbles:true}));
   if(justPressed('camera'))setCameraMode();
   if(justPressed('engineOff')&&!isOnFoot){engineOn=false;ignitionOn=false;rpm=0;notify('ДВИГАТЕЛЬ ЗАГЛУШЕН');}
   const steerCfg=decodeAxis(steerAxis);
@@ -1246,7 +1395,7 @@ function drawWorldMap(){
  for(let x=-120;x<=120;x+=30){const px=w/2+(x-car.position.x)*scale;mapCtx.beginPath();mapCtx.moveTo(px,0);mapCtx.lineTo(px,h);mapCtx.stroke();}
  for(let z=-165;z<=135;z+=30){const py=h/2+(z-car.position.z)*scale;mapCtx.beginPath();mapCtx.moveTo(0,py);mapCtx.lineTo(w,py);mapCtx.stroke();}
  const mark=(x,z,label,color)=>{const px=w/2+(x-car.position.x)*scale,py=h/2+(z-car.position.z)*scale;if(px<-20||px>w+20||py<-20||py>h+20)return;mapCtx.fillStyle=color;mapCtx.beginPath();mapCtx.arc(px,py,7,0,Math.PI*2);mapCtx.fill();mapCtx.strokeStyle='#101713';mapCtx.lineWidth=2;mapCtx.stroke();mapCtx.fillStyle='#fff3d4';mapCtx.font='bold 10px monospace';mapCtx.textAlign='center';mapCtx.fillText(label,px,py-11);};
- mark(58,18,'ДОМ','#58b7e0');mark(-58,18,'МАГАЗИН','#e4b85b');
+ mark(58,18,'ДОМ','#58b7e0');mark(-58,18,'МАГАЗИН','#e4b85b');mark(rivalScooter.position.x,rivalScooter.position.z,'G2','#e28c45');
  const sx=w/2+(stationX-car.position.x)*scale,sy=h/2+(stationZ-car.position.z)*scale;
  mapCtx.fillStyle='#f1c66e';mapCtx.beginPath();mapCtx.arc(sx,sy,9,0,Math.PI*2);mapCtx.fill();
  mapCtx.fillStyle='#49251a';mapCtx.font='bold 12px monospace';mapCtx.textAlign='center';mapCtx.fillText('АЗС',sx,sy-14);
@@ -1258,15 +1407,33 @@ function drawWorldMap(){
 
 const clock=new THREE.Clock();
 const forward=new THREE.Vector3(), desiredCamera=new THREE.Vector3(), targetLook=new THREE.Vector3();
-const cameraOffset=new THREE.Vector3();
-const gearRatios=[0,3.5,2.26,1.45,1.0,.82];
+const _footCamPos=new THREE.Vector3(), _footLookPos=new THREE.Vector3();
+const gearStickPoses={'-1':[.16,-.22],'0':[0,0],'1':[-.16,-.22],'2':[-.16,.22],'3':[0,-.22],'4':[0,.22]};
 const maxSpeed=42; // m/s, approximate road speed cap
+let frameId=0;
+function afterDraw(cb){
+  const gl=renderer.getContext();
+  const sync=typeof gl.fenceSync==='function'?gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0):null;
+  gl.flush();
+  if(!sync){frameId=window.setTimeout(cb,80);return;}
+  const poll=()=>{
+    const state=gl.getSyncParameter(sync,gl.SYNC_STATUS);
+    if(state===gl.UNSIGNALED){frameId=window.setTimeout(poll,5);}
+    else{gl.deleteSync(sync);frameId=window.setTimeout(cb,80);}
+  };
+  frameId=window.setTimeout(poll,5);
+}
 function smooth(current,target,rate,dt){return THREE.MathUtils.damp(current,target,rate,dt)}
+if(!isSoftwareGl){try{renderer.compile(scene,camera);}catch{}}
 function animate(){
   if(window.__VOLGA_PHONE_BLOCKED__)return;
-  requestAnimationFrame(animate);
   const dt=Math.min(clock.getDelta(),.035);
-  if(victoryCutscene){updateVictoryCutscene(dt);renderer.render(scene,camera);return;}
+  if(victoryCutscene){
+    updateVictoryCutscene(dt);
+    renderer.render(scene,camera);
+    if(isSoftwareGl)afterDraw(animate);else frameId=requestAnimationFrame(animate);
+    return;
+  }
   pollGamepad(dt);
   updateEngineRumble(dt);
   gameTime+=dt;
@@ -1276,12 +1443,16 @@ function animate(){
   trunkHinge.rotation.x=smooth(trunkHinge.rotation.x,trunkOpen?-.82:0,5,dt);
   inventoryProps.visible=trunkOpen;
   starterRod.visible=trunkOpen&&!starterRodHeld;
+  const stickPose=gearStickPoses[String(gear)]||gearStickPoses['0'];
+  gearStickPivot.rotation.z=smooth(gearStickPivot.rotation.z,-stickPose[0],12,dt);
+  gearStickPivot.rotation.x=smooth(gearStickPivot.rotation.x,stickPose[1],12,dt);
   if(!isOnFoot){
-    const keyboardThrottle=keys.has('KeyW')||keys.has('ArrowUp');
+    keyboardThrottle=keys.has('KeyW')||keys.has('ArrowUp');
     const chokeControlHeld=keys.has('KeyZ')||gamepadChokeHeld;
     const chokeAmount=chokeControlHeld?1-(keyboardThrottle?1:gamepadGasValue):0;
     chokeOn=chokeAmount>.05;
-    if(!engineOn&&keys.has('KeyE')){
+    const starterHeld=keys.has('KeyE')||gamepadStarterHeld;
+    if(!engineOn&&starterHeld){
       if(!ignitionOn){starterHold=0;updatePrompt('СНАЧАЛА ВКЛЮЧИ ЗАЖИГАНИЕ: K');}
       else if(gear!==0||!keys.has('KeyC')){starterHold=0;updatePrompt('ВЫЖМИ СЦЕПЛЕНИЕ (C) И УБЕДИСЬ, ЧТО ВКЛЮЧЕНА НЕЙТРАЛЬ');}
       else if(fuelLiters<=0){starterHold=0;updatePrompt('НЕТ БЕНЗИНА — ЗАПРАВЬ БАК');}
@@ -1295,7 +1466,7 @@ function animate(){
           notify('ВОЛГА ЗАВЕЛАСЬ · ДВИГАТЕЛЬ ПРОГРЕВАЕТСЯ');
         }
       }
-    }else if(!keys.has('KeyE')&&!engineOn){starterHold=0;}
+    }else if(!starterHeld&&!engineOn){starterHold=0;}
     const throttle=engineOn&&(keyboardThrottle||gamepadGasValue>.015);
     const throttleAmount=keyboardThrottle?1:gamepadGasValue;
     const keyboardBrake=keys.has('KeyS')||keys.has('ArrowDown');
@@ -1334,8 +1505,8 @@ function animate(){
       :0;
     rpm=smooth(rpm,targetRpm,throttle?3.2:5.5,dt);
     if(startRevTimer>0)startRevTimer=Math.max(0,startRevTimer-dt);
-    // If a gear is engaged and the clutch is fully released below 1000 RPM, the engine stalls.
-    if(engineOn&&gear!==0&&clutchEngagement>.84&&rpm<1000){
+    // If a gear is engaged and the clutch is fully released below 1000 RPM, the engine stalls (grace window on drag launch).
+    if(engineOn&&gear!==0&&clutchEngagement>.84&&rpm<1000&&!(raceActive&&raceElapsed<2.5)){
       clutchStallTimer+=dt;
       if(clutchStallTimer>.28){
         engineOn=false;rpm=0;starterHold=0;clutchStallTimer=0;speed*=.985;
@@ -1353,10 +1524,18 @@ function animate(){
       fuelLiters=Math.max(0,fuelLiters-fuelFlow*dt);
       mileageKm+=absSpeed*dt/1000;
       if(fuelLiters<=0){engineOn=false;notify('БЕНЗИН ЗАКОНЧИЛСЯ! НУЖНА КАНИСТРА ИЛИ АЗС');}
-    }else if(keys.has('KeyE')&&ignitionOn){rpm=smooth(rpm,180,7,dt);}else{rpm=smooth(rpm,0,4,dt);}
+    }else if((keys.has('KeyE')||gamepadStarterHeld)&&ignitionOn){rpm=smooth(rpm,180,7,dt);}else{rpm=smooth(rpm,0,4,dt);}
     heading+=(speed/2.65)*Math.tan(steerAngle)*.72*dt;
     forward.set(-Math.sin(heading),0,-Math.cos(heading));
     car.position.addScaledVector(forward,speed*dt);
+    if(raceActive){
+      car.position.x=THREE.MathUtils.clamp(car.position.x,raceTrackX-9.5,raceTrackX+9.5);
+      car.position.z=THREE.MathUtils.clamp(car.position.z,-860,780);
+    }else{
+      resolveCircleCollisions(car.position,1.55,()=>{speed*=Math.abs(speed)>2?-.25:0;});
+      car.position.x=THREE.MathUtils.clamp(car.position.x,-155,155);
+      car.position.z=THREE.MathUtils.clamp(car.position.z,-305,305);
+    }
     car.rotation.y=heading;
     pitch=smooth(pitch,throttle?-.018:brake?.025:0,4,dt);
     roll=smooth(roll,-steering*THREE.MathUtils.clamp(absSpeed/2.5,0,1)*.035,3,dt);
@@ -1387,53 +1566,58 @@ function animate(){
     const nearStation=inStation(car.position.x,car.position.z);
     updatePrompt((nearStation?(engineOn?'АЗС: I — заглушить, затем R — заправить бак и канистры':'АЗС: R — заправить бак и обе канистры'):(engineOn?'W — газ · S — тормоз · A/D — руль · C — сцепление · Shift/Ctrl — передачи · H — капот · O — багажник · E — выйти':'K — зажигание · Z — подсос · удерживай E — стартер · W — подгазовать'))+' · '+(ignitionOn?'ЗАЖИГАНИЕ ВКЛ':'ЗАЖИГАНИЕ ВЫКЛ')+' · '+('ПОДСОС '+Math.round(chokeAmount*100)+'%')+' · БАК '+fuelLiters.toFixed(1)+'/55 л · КАНИСТРЫ '+fullCanLiters.toFixed(1)+'+'+emptyCanLiters.toFixed(1)+' л');
   }else{
+    keyboardThrottle=false;
     const f=(keys.has('KeyW')||keys.has('ArrowUp')?1:0)-(keys.has('KeyS')||keys.has('ArrowDown')?1:0);
     const r=(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0);
     const run=keys.has('ShiftLeft')||keys.has('ShiftRight');
     const tiredPenalty=fatigue>75?.55:fatigue>45?.78:1;
     const hungryPenalty=hunger>85?.72:1;
     const moveSpeed=(run?5.2:2.6)*tiredPenalty*hungryPenalty;
+    if(r)player.rotation.y-=r*dt*2.0;
     const fx=-Math.sin(player.rotation.y),fz=-Math.cos(player.rotation.y);
-    const rx=Math.cos(player.rotation.y),rz=-Math.sin(player.rotation.y);
-    const mx=fx*f+rx*r,mz=fz*f+rz*r,mag=Math.hypot(mx,mz)||1;
-    player.position.x+=mx/mag*moveSpeed*dt*(f||r?1:0);
-    player.position.z+=mz/mag*moveSpeed*dt*(f||r?1:0);
+    player.position.x+=fx*f*moveSpeed*dt;
+    player.position.z+=fz*f*moveSpeed*dt;
     if(activeBuilding){
       player.position.x=THREE.MathUtils.clamp(player.position.x,activeBuilding.x-activeBuilding.w/2+1.2,activeBuilding.x+activeBuilding.w/2-1.2);
       player.position.z=THREE.MathUtils.clamp(player.position.z,activeBuilding.z-activeBuilding.d/2+1.2,activeBuilding.z+activeBuilding.d/2-1.2);
+    }else{
+      resolveCircleCollisions(player.position,.45);
+      player.position.x=THREE.MathUtils.clamp(player.position.x,-155,155);
+      player.position.z=THREE.MathUtils.clamp(player.position.z,-305,305);
     }
-    if(r)player.rotation.y+=r*dt*1.8;
     const doorPoint=worldPoint(-1.65,.15);
     const nearDoor=!activeBuilding&&Math.hypot(player.position.x-doorPoint.x,player.position.z-doorPoint.z)<1.9;
     const nearbyBuilding=!activeBuilding?nearestBuilding():null;
     const rivalDistance=Math.hypot(player.position.x-rivalScooter.position.x,player.position.z-rivalScooter.position.z);
     const front=worldPoint(0,-2.8);
     const nearFront=!activeBuilding&&Math.hypot(player.position.x-front.x,player.position.z-front.z)<2.1;
-    if(!activeBuilding&&nearFront&&keys.has('KeyE')&&!engineOn&&starterRodHeld){
+    if(!activeBuilding&&nearFront&&(keys.has('KeyE')||gamepadStarterHeld)&&!engineOn&&starterRodHeld){
       heldStarterRod.visible=true;
       starterHold+=dt;
       updatePrompt('РУЧКА ЗАВОДА: УДЕРЖИВАЙ E '+Math.min(100,Math.round(starterHold/2.4*100))+'%');
       if(starterHold>=2.4){
-        if(fuelLiters>0){engineOn=true;rpm=850;starterHold=0;starterRod.visible=true;notify('ВОЛГА ЗАВЕЛАСЬ С РУЧКИ!');}
+        if(fuelLiters>0){engineOn=true;rpm=850;starterHold=0;notify('ВОЛГА ЗАВЕЛАСЬ С РУЧКИ!');}
         else{starterHold=0;notify('НЕТ БЕНЗИНА — СНАЧАЛА ЗАПРАВЬ КАНИСТРУ');}
       }
-    }else if(!keys.has('KeyE')){starterHold=0;starterRod.visible=true;}
+    }else if(!keys.has('KeyE')&&!gamepadStarterHeld){starterHold=0;}
     if(activeBuilding?.kind==='shop')updatePrompt('ГАСТРОНОМ · B — открыть товары · E — выйти');
     else if(activeBuilding?.kind==='home')updatePrompt(Math.hypot(player.position.x-activeBuilding.x,player.position.z-(activeBuilding.z-1.6))<2.25?'КРОВАТЬ · P — СПАТЬ ДО 07:00':'КВАРТИРА · ПОДОЙДИ К КРОВАТИ · E — ВЫЙТИ');
     else if(activeBuilding)updatePrompt(activeBuilding.name+' · WASD — ходить · Shift — бежать · E — выйти');
-    else if(nearDoor)updatePrompt('E — сесть в Волгу · F — перелить бензин из полной канистры в бак');
-    else if(!activeBuilding&&Math.hypot(player.position.x-worldPoint(0,2.55).x,player.position.z-worldPoint(0,2.55).z)<2.0)updatePrompt(trunkOpen?(starterRodHeld?'E — положить ручку обратно в багажник':'E — взять ручку заводки из багажника'):'O — открыть багажник');
+    else if(nearDoor)updatePrompt('E — сесть в Волгу · F — перелить бензин из канистр в бак');
+    else if(!activeBuilding&&Math.hypot(player.position.x-worldPoint(0,2.55).x,player.position.z-worldPoint(0,2.55).z)<2.0)updatePrompt(trunkOpen?(starterRodHeld?'E — положить ручку обратно в багажник · F — перелить бензин':'E — взять ручку заводки из багажника · F — перелить бензин'):'O — открыть багажник');
     else if(rivalDistance<14)updatePrompt('САМОКАТЧИК G2 MAX: «ВОЛГА — ХЛАМ! Я ТЕБЯ ПОБЬЮ!» · T — ОТВЕТИТЬ ГОНКОЙ');
     else if(nearbyBuilding)updatePrompt('E — войти в '+nearbyBuilding.name);
     else if(!nearFront)updatePrompt('WASD — идти · Shift — бежать · Подойди к передку и удерживай E, чтобы завести ручкой');
     if(nearFront&&!engineOn&&starterHold===0)updatePrompt(starterRodHeld?'РУЧКА В РУКАХ: УДЕРЖИВАЙ E 2.4 СЕКУНДЫ — ЗАВЕСТИ':'НУЖНА РУЧКА: ОТКРОЙ БАГАЖНИК (O) И ВОЗЬМИ ЕЁ (E)');
     const footCameraDistance=activeBuilding?THREE.MathUtils.clamp(activeBuilding.d*.22,1.7,3.0):5;
     const footCameraHeight=activeBuilding?2.15:3.0;
-    camera.position.lerp(new THREE.Vector3(player.position.x+Math.sin(player.rotation.y)*footCameraDistance,footCameraHeight,player.position.z+Math.cos(player.rotation.y)*footCameraDistance),1-Math.exp(-5*dt));
-    camera.lookAt(player.position.x,1.25,player.position.z);
-    playerBody.position.y=.88+Math.abs(Math.sin(gameTime*9))*((f||r)? .035:0);
-    playerLegL.rotation.x=Math.sin(gameTime*9)*((f||r)? .35:0);
-    playerLegR.rotation.x=-Math.sin(gameTime*9)*((f||r)? .35:0);
+    _footCamPos.set(player.position.x+Math.sin(player.rotation.y)*footCameraDistance,footCameraHeight,player.position.z+Math.cos(player.rotation.y)*footCameraDistance);
+    _footLookPos.set(player.position.x,1.25,player.position.z);
+    camera.position.lerp(_footCamPos,1-Math.exp(-5*dt));
+    camera.lookAt(_footLookPos);
+    playerBody.position.y=.88+Math.abs(Math.sin(gameTime*9))*(f? .035:0);
+    playerLegL.rotation.x=Math.sin(gameTime*9)*(f? .35:0);
+    playerLegR.rotation.x=-Math.sin(gameTime*9)*(f? .35:0);
     const kmh=Math.round(Math.abs(speed)*3.6);speedEl.textContent=String(kmh);setNeedle(speedNeedle,kmh,180);
     rpmEl.textContent=String(Math.round(rpm));setNeedle(rpmNeedle,rpm/1000,6);gearEl.textContent=gear===-1?'R':gear===0?'N':String(gear);
   }
@@ -1443,13 +1627,14 @@ function animate(){
     scooter.group.position.z-=scooter.speed*dt;
     const dz=scooter.group.position.z-car.position.z;
     if(!scooter.passed&&Math.abs(scooter.group.position.x-car.position.x)<3.4&&dz> -2.8&&dz< -1.0&&speed>scooter.speed+1.2){
-      scooter.passed=true;money+=100;notify('ОБІГНАНО САМОКАТНИКА! +₴100 · «ВОЛГА — ФІГНЯ?»');updateNeeds(0);
+      scooter.passed=true;money+=100;notify('ОБОГНАЛ САМОКАТЧИКА! +₴100 · «ВОЛГА — ФИГНЯ?»');updateNeeds(0);
     }
     if(scooter.group.position.z<car.position.z-110){scooter.group.position.z=car.position.z+75+Math.random()*45;scooter.group.position.x=(Math.random()<.5?-1:1)*3.0;scooter.passed=false;}
     scooter.group.rotation.y=0;
   }
   drawWorldMap();
   renderer.render(scene,camera);
+  if(isSoftwareGl)afterDraw(animate);else frameId=requestAnimationFrame(animate);
 }
 
 animate();
@@ -1458,5 +1643,5 @@ setTimeout(()=>{loading.classList.add('hidden');setTimeout(()=>loading.remove(),
 addEventListener('resize',()=>{
   camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
   renderer.setSize(innerWidth,innerHeight);
-  renderer.setPixelRatio(Math.min(devicePixelRatio,1.8));
+  renderer.setPixelRatio(isSoftwareGl?1:Math.min(devicePixelRatio,2));
 });
